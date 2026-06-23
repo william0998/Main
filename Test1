@@ -1,0 +1,545 @@
+--[[
+    SCRIPT MODERN HACK - TUDO CORRIGIDO
+    - Botão MAIN (preto/verde) arrasta rápido
+    - Menu abre/fecha
+    - Aimbot funcionando
+    - ESP funcionando
+    - Título: MENU HUB
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+print("🚀 Script iniciado!")
+
+-- ============================================================
+-- CONFIGURAÇÕES
+-- ============================================================
+local Settings = {
+    AimbotEnabled = true,
+    ESPEnabled = true,
+    AimSmoothness = 0.35,
+    FOVRadius = 180,
+    TeamCheck = true
+}
+
+-- ============================================================
+-- VARIÁVEIS
+-- ============================================================
+local ESPObjects = {}
+local AimbotActive = false
+local ESPEnabled = true
+local MainMenuVisible = true
+local MainMenuGui = nil
+local ToggleButton = nil
+
+-- ============================================================
+-- FUNÇÕES AUXILIARES
+-- ============================================================
+local function GetHead(player)
+    if not player or not player.Character then return nil end
+    return player.Character:FindFirstChild("Head")
+end
+
+local function IsValidTarget(player)
+    if not player or player == LocalPlayer then return false end
+    if Settings.TeamCheck and player.Team == LocalPlayer.Team then return false end
+    if not player.Character then return false end
+    local humanoid = player.Character:FindFirstChild("Humanoid")
+    if not humanoid or humanoid.Health <= 0 then return false end
+    return true
+end
+
+local function GetDistance(p1, p2)
+    return (p1 - p2).magnitude
+end
+
+-- ============================================================
+-- AIMBOT
+-- ============================================================
+local function FindBestTarget()
+    local bestTarget = nil
+    local bestDistance = math.huge
+    local mousePos = UserInputService:GetMouseLocation()
+    
+    for _, player in ipairs(Players:GetPlayers()) do
+        if IsValidTarget(player) then
+            local head = GetHead(player)
+            if head then
+                local screenPos, onScreen = Camera:WorldToScreenPoint(head.Position)
+                if onScreen then
+                    local dist = GetDistance(mousePos, Vector2.new(screenPos.X, screenPos.Y))
+                    if dist < Settings.FOVRadius and dist < bestDistance then
+                        local raycastParams = RaycastParams.new()
+                        raycastParams.FilterType = Enum.RaycastFilterType.Blacklist
+                        raycastParams.FilterDescendantsInstances = {LocalPlayer.Character}
+                        
+                        local raycastResult = workspace:Raycast(
+                            Camera.CFrame.Position,
+                            (head.Position - Camera.CFrame.Position).unit * 1000,
+                            raycastParams
+                        )
+                        
+                        if not raycastResult or raycastResult.Instance:IsDescendantOf(player.Character) then
+                            bestTarget = player
+                            bestDistance = dist
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return bestTarget
+end
+
+local function MoveAimToTarget(target)
+    if not target then return end
+    local head = GetHead(target)
+    if not head then return end
+    
+    local targetCFrame = CFrame.lookAt(Camera.CFrame.Position, head.Position)
+    if Settings.AimSmoothness > 0 then
+        Camera.CFrame = Camera.CFrame:Lerp(targetCFrame, Settings.AimSmoothness)
+    else
+        Camera.CFrame = targetCFrame
+    end
+end
+
+-- ============================================================
+-- ESP
+-- ============================================================
+local function CreateESP(player)
+    if ESPObjects[player] then return end
+    if not player.Character then return end
+    
+    local esp = Instance.new("BillboardGui")
+    esp.Size = UDim2.new(0, 60, 0, 45)
+    esp.Adornee = player.Character
+    esp.AlwaysOnTop = true
+    esp.MaxDistance = 300
+    esp.StudsOffset = Vector3.new(0, 2, 0)
+    esp.Parent = player.Character
+    
+    local box = Instance.new("Frame")
+    box.Size = UDim2.new(0, 22, 0, 30)
+    box.Position = UDim2.new(0.5, -11, 0.5, -15)
+    box.BackgroundColor3 = Color3.fromRGB(255, 0, 0)
+    box.BackgroundTransparency = 0.4
+    box.BorderSizePixel = 1
+    box.BorderColor3 = Color3.fromRGB(255, 255, 255)
+    box.Parent = esp
+    
+    local nameLabel = Instance.new("TextLabel")
+    nameLabel.Size = UDim2.new(1, 0, 0, 10)
+    nameLabel.Position = UDim2.new(0, 0, 0, -12)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLabel.Text = string.sub(player.Name, 1, 8)
+    nameLabel.TextScaled = true
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.Parent = esp
+    
+    local healthBar = Instance.new("Frame")
+    healthBar.Size = UDim2.new(0, 2, 1, 0)
+    healthBar.Position = UDim2.new(1, 3, 0, 0)
+    healthBar.BackgroundColor3 = Color3.fromRGB(0, 255, 0)
+    healthBar.BorderSizePixel = 0
+    healthBar.Parent = box
+    
+    ESPObjects[player] = {
+        Gui = esp,
+        Box = box,
+        Name = nameLabel,
+        Health = healthBar
+    }
+end
+
+local function UpdateESP()
+    for player, esp in pairs(ESPObjects) do
+        if not player or not player.Character then
+            esp.Gui:Destroy()
+            ESPObjects[player] = nil
+        else
+            local humanoid = player.Character:FindFirstChild("Humanoid")
+            if humanoid then
+                local health = humanoid.Health / humanoid.MaxHealth
+                esp.Health.Size = UDim2.new(0, 2, health, 0)
+                esp.Health.BackgroundColor3 = Color3.fromRGB(255 * (1 - health), 255 * health, 0)
+            end
+        end
+    end
+end
+
+local function ClearESP()
+    for _, esp in pairs(ESPObjects) do
+        esp.Gui:Destroy()
+    end
+    ESPObjects = {}
+end
+
+-- ============================================================
+-- MENU PRINCIPAL
+-- ============================================================
+local function CreateMainMenu()
+    print("🟢 Criando menu...")
+    
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "MainMenu"
+    screenGui.ResetOnSpawn = false
+    screenGui.IgnoreGuiInset = true
+    screenGui.Parent = LocalPlayer.PlayerGui
+    
+    MainMenuGui = screenGui
+    
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 170, 0, 215)
+    frame.Position = UDim2.new(0.5, -85, 0.5, -107)
+    frame.BackgroundColor3 = Color3.fromRGB(15, 15, 45)
+    frame.BackgroundTransparency = 0
+    frame.BorderSizePixel = 2
+    frame.BorderColor3 = Color3.fromRGB(100, 150, 255)
+    frame.Parent = screenGui
+    
+    -- TÍTULO ALTERADO PARA "📋 MENU HUB"
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 20)
+    title.Position = UDim2.new(0, 0, 0, 2)
+    title.BackgroundTransparency = 1
+    title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    title.Text = "📋 MENU HUB"
+    title.TextScaled = true
+    title.Font = Enum.Font.GothamBold
+    title.Parent = frame
+    
+    -- FECHAR (X)
+    local closeBtn = Instance.new("TextButton")
+    closeBtn.Size = UDim2.new(0, 22, 0, 22)
+    closeBtn.Position = UDim2.new(1, -26, 0, 2)
+    closeBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+    closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    closeBtn.Text = "✕"
+    closeBtn.TextScaled = true
+    closeBtn.Font = Enum.Font.GothamBold
+    closeBtn.Parent = frame
+    
+    closeBtn.MouseButton1Click:Connect(function()
+        MainMenuVisible = false
+        MainMenuGui.Enabled = false
+        if ToggleButton then
+            ToggleButton.Text = "MAIN"
+            ToggleButton.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+            ToggleButton.TextColor3 = Color3.fromRGB(0, 255, 0)
+            ToggleButton.BorderColor3 = Color3.fromRGB(0, 255, 0)
+        end
+    end)
+    
+    -- Aimbot
+    local aimBtn = Instance.new("TextButton")
+    aimBtn.Size = UDim2.new(0.85, 0, 0, 22)
+    aimBtn.Position = UDim2.new(0.075, 0, 0, 28)
+    aimBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 0)
+    aimBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    aimBtn.Text = "Aimbot: ON"
+    aimBtn.TextScaled = true
+    aimBtn.Font = Enum.Font.Gotham
+    aimBtn.Parent = frame
+    
+    aimBtn.MouseButton1Click:Connect(function()
+        Settings.AimbotEnabled = not Settings.AimbotEnabled
+        aimBtn.Text = "Aimbot: " .. (Settings.AimbotEnabled and "ON" or "OFF")
+        aimBtn.BackgroundColor3 = Settings.AimbotEnabled and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(200, 0, 0)
+        print("Aimbot:", Settings.AimbotEnabled)
+    end)
+    
+    -- ESP
+    local espBtn = Instance.new("TextButton")
+    espBtn.Size = UDim2.new(0.85, 0, 0, 22)
+    espBtn.Position = UDim2.new(0.075, 0, 0, 53)
+    espBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 0)
+    espBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    espBtn.Text = "ESP: ON"
+    espBtn.TextScaled = true
+    espBtn.Font = Enum.Font.Gotham
+    espBtn.Parent = frame
+    
+    espBtn.MouseButton1Click:Connect(function()
+        Settings.ESPEnabled = not Settings.ESPEnabled
+        espBtn.Text = "ESP: " .. (Settings.ESPEnabled and "ON" or "OFF")
+        espBtn.BackgroundColor3 = Settings.ESPEnabled and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(200, 0, 0)
+        if not Settings.ESPEnabled then
+            ClearESP()
+        end
+        print("ESP:", Settings.ESPEnabled)
+    end)
+    
+    -- Team
+    local teamBtn = Instance.new("TextButton")
+    teamBtn.Size = UDim2.new(0.85, 0, 0, 22)
+    teamBtn.Position = UDim2.new(0.075, 0, 0, 78)
+    teamBtn.BackgroundColor3 = Color3.fromRGB(0, 200, 0)
+    teamBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    teamBtn.Text = "Team: ON"
+    teamBtn.TextScaled = true
+    teamBtn.Font = Enum.Font.Gotham
+    teamBtn.Parent = frame
+    
+    teamBtn.MouseButton1Click:Connect(function()
+        Settings.TeamCheck = not Settings.TeamCheck
+        teamBtn.Text = "Team: " .. (Settings.TeamCheck and "ON" or "OFF")
+        teamBtn.BackgroundColor3 = Settings.TeamCheck and Color3.fromRGB(0, 200, 0) or Color3.fromRGB(200, 0, 0)
+        print("Team Check:", Settings.TeamCheck)
+    end)
+    
+    -- Smoothness
+    local smoothLabel = Instance.new("TextLabel")
+    smoothLabel.Size = UDim2.new(0.45, 0, 0, 14)
+    smoothLabel.Position = UDim2.new(0.05, 0, 0, 106)
+    smoothLabel.BackgroundTransparency = 1
+    smoothLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    smoothLabel.Text = "Suav:0.35"
+    smoothLabel.TextScaled = true
+    smoothLabel.Font = Enum.Font.Gotham
+    smoothLabel.Parent = frame
+    
+    local smoothBox = Instance.new("TextBox")
+    smoothBox.Size = UDim2.new(0.35, 0, 0, 16)
+    smoothBox.Position = UDim2.new(0.55, 0, 0, 105)
+    smoothBox.BackgroundColor3 = Color3.fromRGB(50, 50, 80)
+    smoothBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+    smoothBox.Text = "0.35"
+    smoothBox.TextScaled = true
+    smoothBox.Font = Enum.Font.Gotham
+    smoothBox.Parent = frame
+    
+    smoothBox.FocusLost:Connect(function()
+        local val = tonumber(smoothBox.Text)
+        if val then
+            Settings.AimSmoothness = math.clamp(val, 0, 1)
+            smoothLabel.Text = "Suav:" .. string.format("%.2f", Settings.AimSmoothness)
+        end
+        smoothBox.Text = tostring(Settings.AimSmoothness)
+    end)
+    
+    -- FOV
+    local fovLabel = Instance.new("TextLabel")
+    fovLabel.Size = UDim2.new(0.45, 0, 0, 14)
+    fovLabel.Position = UDim2.new(0.05, 0, 0, 126)
+    fovLabel.BackgroundTransparency = 1
+    fovLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    fovLabel.Text = "FOV:180"
+    fovLabel.TextScaled = true
+    fovLabel.Font = Enum.Font.Gotham
+    fovLabel.Parent = frame
+    
+    local fovBox = Instance.new("TextBox")
+    fovBox.Size = UDim2.new(0.35, 0, 0, 16)
+    fovBox.Position = UDim2.new(0.55, 0, 0, 125)
+    fovBox.BackgroundColor3 = Color3.fromRGB(50, 50, 80)
+    fovBox.TextColor3 = Color3.fromRGB(255, 255, 255)
+    fovBox.Text = "180"
+    fovBox.TextScaled = true
+    fovBox.Font = Enum.Font.Gotham
+    fovBox.Parent = frame
+    
+    fovBox.FocusLost:Connect(function()
+        local val = tonumber(fovBox.Text)
+        if val then
+            Settings.FOVRadius = math.max(val, 10)
+            fovLabel.Text = "FOV:" .. Settings.FOVRadius
+        end
+        fovBox.Text = tostring(Settings.FOVRadius)
+    end)
+    
+    local infoLabel = Instance.new("TextLabel")
+    infoLabel.Size = UDim2.new(0.9, 0, 0, 14)
+    infoLabel.Position = UDim2.new(0.05, 0, 0, 148)
+    infoLabel.BackgroundTransparency = 1
+    infoLabel.TextColor3 = Color3.fromRGB(150, 150, 150)
+    infoLabel.Text = "Shift=aim E=esp"
+    infoLabel.TextScaled = true
+    infoLabel.Font = Enum.Font.Gotham
+    infoLabel.Parent = frame
+    
+    local miniBtn = Instance.new("TextButton")
+    miniBtn.Size = UDim2.new(0.4, 0, 0, 18)
+    miniBtn.Position = UDim2.new(0.3, 0, 0, 170)
+    miniBtn.BackgroundColor3 = Color3.fromRGB(80, 80, 180)
+    miniBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    miniBtn.Text = "MIN"
+    miniBtn.TextScaled = true
+    miniBtn.Font = Enum.Font.Gotham
+    miniBtn.Parent = frame
+    
+    miniBtn.MouseButton1Click:Connect(function()
+        MainMenuVisible = false
+        MainMenuGui.Enabled = false
+        if ToggleButton then
+            ToggleButton.Text = "MAIN"
+            ToggleButton.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+            ToggleButton.TextColor3 = Color3.fromRGB(0, 255, 0)
+            ToggleButton.BorderColor3 = Color3.fromRGB(0, 255, 0)
+        end
+    end)
+    
+    print("✅ Menu criado com sucesso!")
+end
+
+-- ============================================================
+-- BOTÃO MAIN (PRETO/VERDE) - ARRASTE RÁPIDO
+-- ============================================================
+local function CreateToggleButton()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "ToggleGui"
+    screenGui.ResetOnSpawn = false
+    screenGui.IgnoreGuiInset = true
+    screenGui.Parent = LocalPlayer.PlayerGui
+    
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 55, 0, 55)
+    btn.Position = UDim2.new(0.92, 0, 0.88, 0)
+    btn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+    btn.TextColor3 = Color3.fromRGB(0, 255, 0)
+    btn.Text = "MAIN"
+    btn.TextScaled = true
+    btn.Font = Enum.Font.GothamBold
+    btn.BorderSizePixel = 2
+    btn.BorderColor3 = Color3.fromRGB(0, 255, 0)
+    btn.Parent = screenGui
+    
+    ToggleButton = btn
+    
+    -- Clique para abrir/fechar
+    btn.MouseButton1Click:Connect(function()
+        if MainMenuGui then
+            MainMenuVisible = not MainMenuVisible
+            MainMenuGui.Enabled = MainMenuVisible
+            btn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+            if MainMenuVisible then
+                btn.TextColor3 = Color3.fromRGB(0, 255, 0)
+                btn.BorderColor3 = Color3.fromRGB(0, 255, 0)
+            else
+                btn.TextColor3 = Color3.fromRGB(255, 0, 0)
+                btn.BorderColor3 = Color3.fromRGB(255, 0, 0)
+            end
+            print("Menu visível:", MainMenuVisible)
+        end
+    end)
+    
+    -- ARRASTE RÁPIDO
+    local dragging = false
+    local dragStart = nil
+    local startPos = nil
+    local connection1 = nil
+    local connection2 = nil
+    
+    btn.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+            dragging = true
+            dragStart = input.Position
+            startPos = btn.Position
+            
+            btn.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+            btn.TextColor3 = Color3.fromRGB(255, 255, 0)
+            btn.BorderColor3 = Color3.fromRGB(255, 255, 0)
+            
+            if connection1 then connection1:Disconnect() end
+            connection1 = input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragging = false
+                    btn.BackgroundColor3 = Color3.fromRGB(0, 0, 0)
+                    btn.TextColor3 = Color3.fromRGB(0, 255, 0)
+                    btn.BorderColor3 = Color3.fromRGB(0, 255, 0)
+                    if connection1 then connection1:Disconnect() end
+                    if connection2 then connection2:Disconnect() end
+                end
+            end)
+        end
+    end)
+    
+    btn.InputChanged:Connect(function(input)
+        if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+            local delta = input.Position - dragStart
+            
+            local newX = startPos.X.Scale + (delta.X / 800)
+            local newY = startPos.Y.Scale + (delta.Y / 800)
+            
+            newX = math.clamp(newX, 0, 1)
+            newY = math.clamp(newY, 0, 1)
+            
+            btn.Position = UDim2.new(newX, 0, newY, 0)
+        end
+    end)
+    
+    print("✅ Botão MAIN criado! Arraste rápido!")
+end
+
+-- ============================================================
+-- LOOP PRINCIPAL
+-- ============================================================
+RunService.Heartbeat:Connect(function()
+    -- Aimbot
+    if Settings.AimbotEnabled and AimbotActive then
+        local target = FindBestTarget()
+        if target then
+            MoveAimToTarget(target)
+        end
+    end
+    
+    -- ESP
+    if ESPEnabled and Settings.ESPEnabled then
+        for _, player in ipairs(Players:GetPlayers()) do
+            if IsValidTarget(player) and player.Character then
+                if not ESPObjects[player] then
+                    CreateESP(player)
+                end
+            end
+        end
+        UpdateESP()
+    elseif not ESPEnabled or not Settings.ESPEnabled then
+        ClearESP()
+    end
+end)
+
+-- ============================================================
+-- TECLAS
+-- ============================================================
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    
+    if input.KeyCode == Enum.KeyCode.LeftShift then
+        AimbotActive = true
+        print("🔫 Aimbot ATIVADO (Shift pressionado)")
+    end
+    
+    if input.KeyCode == Enum.KeyCode.E then
+        ESPEnabled = not ESPEnabled
+        if not ESPEnabled then
+            ClearESP()
+        end
+        print("ESP:", ESPEnabled and "ON" or "OFF")
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input, gp)
+    if gp then return end
+    
+    if input.KeyCode == Enum.KeyCode.LeftShift then
+        AimbotActive = false
+        print("🔫 Aimbot DESATIVADO (Shift solto)")
+    end
+end)
+
+-- ============================================================
+-- INICIAR
+-- ============================================================
+CreateMainMenu()
+CreateToggleButton()
+print("✅ Tudo pronto!")
+print("📋 Título do menu: MENU HUB")
+print("📱 Botão MAIN no canto inferior direito - Arraste rápido!")
+print("🔫 Segure Shift para aimbot")
+print("👁️ Pressione E para ligar/desligar ESP")# Main
+Hub
